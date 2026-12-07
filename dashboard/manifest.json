@@ -1,0 +1,14 @@
+{
+  "name": "loop-brake",
+  "label": "Loop Brake",
+  "description": "Per-turn tool-call budget and repeat stop. Current limits for every profile, recent trips with tool, reason and time, and a trip count per bot.",
+  "icon": "Activity",
+  "version": "0.2.0",
+  "tab": {
+    "path": "/loop-brake",
+    "position": "after:skills"
+  },
+  "entry": "dist/index.js",
+  "css": "dist/style.css",
+  "api": "plugin_api.py"
+}

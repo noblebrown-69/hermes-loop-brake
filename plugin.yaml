@@ -1,0 +1,56 @@
+name: loop-brake
+version: 0.2.0
+description: >-
+  Loop Brake — a stuck bot stops, then reports. Two limits in one runner-wide hook: a
+  per-turn budget on tool calls of every kind (default 400) and a repeat stop after 5 identical
+  calls in a row, where "identical" means the same tool and the same arguments once timestamps,
+  request IDs, page tokens and cursors are ignored. When a limit trips the tripping call's result
+  tells the bot to write a short report, and every later call in that turn is refused with the
+  same instruction. Where the running Hermes ends a turn on a terminal-stop marker the plugin
+  uses it (detected at runtime); on stock Hermes it refuses calls instead. Limits are set per
+  profile; the dashboard tab shows them with recent trips and a trip count per bot. No model
+  calls, no network, pure stdlib.
+author: "@noblebrown-69"
+manifest_version: 2
+api_version: 1
+license: MIT
+homepage: https://github.com/noblebrown-69/hermes-loop-brake
+requires_hermes: ">=0.23.6"
+tags:
+  - guardrails
+  - hooks
+  - loop-guard
+  - budget
+platforms:
+  - linux
+  - macos
+python_dependencies: []
+provides_tools: []
+provides_hooks:
+  - pre_tool_call
+  - transform_tool_result
+config_schema:
+  max_calls_per_turn:
+    type: int
+    default: 400
+    label: "Max tool calls per turn (0 = off)"
+    description: "Every tool call counts. The Nth call runs and ends the turn; later calls are refused."
+  repeat_limit:
+    type: int
+    default: 5
+    label: "Identical calls that end the turn (0 = off)"
+    description: "Same tool and same normalized arguments, in a row. A different successful call resets the streak."
+  repeat_exempt:
+    type: list
+    default: []
+    label: "Tools exempt from the repeat stop"
+    description: "Tool names that may legitimately repeat. Pollers (process_manage, *_poll, *_get_result) are always exempt."
+  use_core_halt:
+    type: bool
+    default: true
+    label: "Use the core's turn-end marker when it has one"
+    description: "Off: never append the marker, only refuse calls. Has no effect on a Hermes without the marker."
+  log_retention_days:
+    type: int
+    default: 30
+    label: "Trip log retention (days, 0 = keep)"
