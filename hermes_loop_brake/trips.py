@@ -1,11 +1,11 @@
-"""Trip log + read-only reports for the dashboard (stdlib; PyYAML only to read config.yaml).
+"""Trip log + read-only reports for the dashboard (stdlib only).
 
 The hooks run in the gateway / agent process and the dashboard in its own web process, so trips
-are written as JSON lines to ``<hermes root>/logs/loop-brake/YYYY-MM-DD.jsonl`` and read
-back from there. The root is the folder that holds the profiles, so every profile of one install
-logs to the same place and the page can show a per-bot count. A record holds the time, profile
-name, event, tool name, a short turn tag and a one-line reason. It never holds arguments, results
-or message text.
+are written as JSON lines to ``<profile home>/logs/loop-brake/YYYY-MM-DD.jsonl`` (the home of the
+profile that is running, ``get_hermes_home()``) and read back from there. By default the dashboard
+shows only the profile it serves. Reading the other profiles' logs and ``config.yaml`` is an opt-in
+setting (``dashboard_all_profiles``, off by default). A record holds the time, profile name, event,
+tool name, a short turn tag and a one-line reason. It never holds arguments, results or message text.
 """
 from __future__ import annotations
 
@@ -29,7 +29,8 @@ _lock = threading.Lock()
 
 
 def hermes_root(home: Path) -> Path:
-    """The folder holding the default profile and ``profiles/<name>`` (the home itself for the default)."""
+    """The folder holding the default profile and ``profiles/<name>`` (the home itself for the default).
+    Used to name the profile and, only when the opt-in all-profiles view is on, to list the others."""
     try:
         from hermes_constants import get_default_hermes_root
         return Path(get_default_hermes_root(home=home))
@@ -46,7 +47,8 @@ def profile_name(home: Path, root: Path | None = None) -> str:
 
 
 def log_dir(home: Path) -> Path:
-    return hermes_root(home) / LOG_SUBDIR
+    """This profile's own trip-log folder: ``<home>/logs/loop-brake``."""
+    return home / LOG_SUBDIR
 
 
 def _clip(text: Any, n: int = 200) -> str:
@@ -109,9 +111,9 @@ def record(home: Path, event: str, tool: str, turn: str, detail: str, kind: str 
         pass
 
 
-def read_events(root: Path, days: int = 7, max_events: int = 5000) -> list[dict[str, Any]]:
-    """Newest-last list of records from the last ``days`` day files (bounded reads)."""
-    d = root / LOG_SUBDIR
+def read_events(home: Path, days: int = 7, max_events: int = 5000) -> list[dict[str, Any]]:
+    """Newest-last list of records from the last ``days`` day files of one profile (bounded reads)."""
+    d = log_dir(home)
     if not d.is_dir():
         return []
     today = datetime.date.today()
@@ -147,10 +149,20 @@ def read_events(root: Path, days: int = 7, max_events: int = 5000) -> list[dict[
     return out[-max_events:]
 
 
-def summarize(root: Path, days: int = 7, recent: int = 25) -> dict[str, Any]:
+def read_events_of(homes: list[Path], days: int = 7, max_events: int = 5000) -> list[dict[str, Any]]:
+    """Records of several profile homes, merged oldest-first (only used by the opt-in all-profiles view)."""
+    out: list[dict[str, Any]] = []
+    for home in homes:
+        out += read_events(home, days, max_events)
+    out.sort(key=lambda r: str(r.get("ts")))
+    return out[-max_events:]
+
+
+def summarize(homes: Path | list[Path], days: int = 7, recent: int = 25) -> dict[str, Any]:
     """Trip counts per profile and the newest trips. A "trip" is the call that ended the turn
-    (event ``stop``); ``refused`` counts later calls that were turned away in the same turn."""
-    events = read_events(root, days)
+    (event ``stop``); ``refused`` counts later calls that were turned away in the same turn.
+    ``homes`` is the one profile the dashboard serves, or the list of homes of the opt-in all-profiles view."""
+    events = read_events_of(homes if isinstance(homes, list) else [homes], days)
     per: dict[str, dict[str, Any]] = {}
     for e in events:
         who = str(e.get("profile") or "?")
@@ -185,14 +197,23 @@ def _plugin_entry(cfg: Any) -> tuple[dict[str, Any], bool | None]:
     return settings, on
 
 
+def _safe_load(text: str) -> Any:
+    """Parse YAML with Hermes' own ``hermes_yaml`` (a core module; the plugin declares no YAML dependency).
+    Without it (no Hermes importable) the file is treated as unreadable and the defaults apply."""
+    import hermes_yaml
+    return hermes_yaml.safe_load(text)
+
+
 def read_settings(home: Path) -> tuple[dict[str, Any], bool | None]:
-    """(plugin settings from ``home/config.yaml``, enabled flag or None when unknown)."""
+    """(plugin settings from ``home/config.yaml``, enabled flag or None when unknown).
+
+    The hooks read their settings through ``ctx.get_config``; this file read serves the dashboard
+    process (which has no plugin context) and is the fallback when no context is available."""
     path = home / "config.yaml"
     try:
         if path.stat().st_size > _MAX_CONFIG_BYTES:
             return {}, None
-        import yaml
-        return _plugin_entry(yaml.safe_load(path.read_text(encoding="utf-8")) or {})
+        return _plugin_entry(_safe_load(path.read_text(encoding="utf-8")) or {})
     except Exception:
         return {}, None
 
@@ -207,18 +228,24 @@ def profile_homes(root: Path) -> list[Path]:
     return homes
 
 
+def limits_for(home: Path, root: Path | None = None) -> dict[str, Any]:
+    """Effective limits row for one profile home (read-only)."""
+    settings, enabled = read_settings(home)
+    eff = merged(settings)
+    return {
+        "profile": profile_name(home, root), "enabled": enabled,
+        "max_calls_per_turn": eff["max_calls_per_turn"], "repeat_limit": eff["repeat_limit"],
+        "repeat_exempt": eff["repeat_exempt"], "use_core_halt": eff["use_core_halt"],
+        "override": sorted(k for k in settings if k in DEFAULTS),
+    }
+
+
 def limits_per_profile(root: Path) -> list[dict[str, Any]]:
-    """Effective limits for the default profile and every ``profiles/<name>`` (read-only)."""
+    """Effective limits for the default profile and every ``profiles/<name>`` (read-only). Only used
+    by the opt-in all-profiles view; it reads every profile's ``config.yaml``."""
     rows = []
     for home in profile_homes(root):
         if not (home / "config.yaml").is_file() and home != root:
             continue
-        settings, enabled = read_settings(home)
-        eff = merged(settings)
-        rows.append({
-            "profile": profile_name(home, root), "enabled": enabled,
-            "max_calls_per_turn": eff["max_calls_per_turn"], "repeat_limit": eff["repeat_limit"],
-            "repeat_exempt": eff["repeat_exempt"], "use_core_halt": eff["use_core_halt"],
-            "override": sorted(k for k in settings if k in DEFAULTS),
-        })
+        rows.append(limits_for(home, root))
     return rows

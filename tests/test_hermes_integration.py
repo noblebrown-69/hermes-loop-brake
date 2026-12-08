@@ -82,8 +82,11 @@ print("RESULT " + json.dumps(out))
 '''
 
 
-def make_home(config: str) -> Path:
-    home = Path(tempfile.mkdtemp(prefix="tcl-test-profile-"))
+def make_home(config: str, profile: str | None = None) -> Path:
+    """A throwaway Hermes home; with ``profile`` it is ``<tmp>/profiles/<profile>`` (a named profile)."""
+    base = Path(tempfile.mkdtemp(prefix="tcl-test-profile-"))
+    home = base / "profiles" / profile if profile else base
+    home.mkdir(parents=True, exist_ok=True)
     shutil.copytree(ROOT, home / "plugins" / "loop-brake",
                     ignore=shutil.ignore_patterns("tests", "__pycache__", ".pytest_cache", ".git", "scripts"))
     (home / "config.yaml").write_text(config)
@@ -92,8 +95,10 @@ def make_home(config: str) -> Path:
 
 def run_child(core: Path, home: Path, calls: dict) -> dict:
     env = {**os.environ, "HERMES_HOME": str(home), "PYTHONPATH": str(core)}
+    # Hermes ships no PyYAML: block it so configured limits can only arrive through ctx.get_config.
+    code = "import sys; sys.modules['yaml'] = None\n" + _CHILD
     with tempfile.TemporaryDirectory() as cwd:
-        r = subprocess.run([sys.executable, "-c", _CHILD, json.dumps(calls)], cwd=cwd, env=env,
+        r = subprocess.run([sys.executable, "-c", code, json.dumps(calls)], cwd=cwd, env=env,
                            capture_output=True, text=True, timeout=300)
     line = next((l for l in r.stdout.splitlines() if l.startswith("RESULT ")), None)
     if line is None:
@@ -113,6 +118,9 @@ class _Behaviour:
         cls.home_a = make_home("plugins:\n  enabled:\n    - loop-brake\n  entries:\n"
                                "    loop-brake: {settings: {max_calls_per_turn: 3}}\n")
         cls.home_b = make_home("plugins:\n  enabled:\n    - loop-brake\n")
+        cls.home_c = make_home("plugins:\n  enabled:\n    - loop-brake\n  entries:\n"
+                               "    loop-brake: {settings: {max_calls_per_turn: 3}}\n", profile="alpha")
+        cls.profile_run = run_child(cls.core, cls.home_c, {"budget": budget})
         cls.budget = run_child(cls.core, cls.home_a, {"budget": budget})
         cls.loop = run_child(cls.core, cls.home_b, {"loop": loop})
 
@@ -120,6 +128,7 @@ class _Behaviour:
     def tearDownClass(cls):
         shutil.rmtree(cls.home_a, ignore_errors=True)
         shutil.rmtree(cls.home_b, ignore_errors=True)
+        shutil.rmtree(cls.home_c.parent.parent, ignore_errors=True)
 
     def test_plugin_loaded_by_hermes(self):
         self.assertTrue(any("loop-brake" in k for k in self.loop["loaded"]), self.loop["loaded"])
@@ -150,6 +159,15 @@ class _Behaviour:
             self.assertEqual((rows[2]["action"], rows[2]["code"]), ("halt", "terminal_stop_marker"))
         else:
             self.assertNotEqual(rows[2]["action"], "halt")
+
+    def test_named_profile_config_and_log_use_its_own_home(self):
+        rows = self.profile_run["runs"]["budget"]  # limit 3 came from the profile's config via ctx.get_config
+        self.assertEqual([r["ran"] for r in rows], [True, True, True, False, False])
+        own = self.home_c / "logs" / "loop-brake"
+        recs = [json.loads(l) for f in own.glob("*.jsonl") for l in f.read_text().splitlines()]
+        self.assertEqual(recs[0]["event"], "stop")
+        self.assertTrue(all(r["profile"] == "alpha" for r in recs))
+        self.assertFalse((self.home_c.parent.parent / "logs").exists(), "nothing may land in the root above the profile")
 
     def test_trips_were_logged_under_the_throwaway_home_only(self):
         d = self.home_b / "logs" / "loop-brake"

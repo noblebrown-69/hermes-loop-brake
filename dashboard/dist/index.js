@@ -1,5 +1,5 @@
-/* Loop Brake dashboard — plain IIFE, React from the dashboard SDK. v0.2.0
-   Read-only: limits per profile, recent trips, trip count per bot. No remote assets. */
+/* Loop Brake dashboard — plain IIFE, React from the dashboard SDK. v0.2.1
+   Read-only: limits and recent trips for the profile it serves (all profiles on opt-in). No remote assets. */
 (function () {
   "use strict";
   var SDK = window.__HERMES_PLUGIN_SDK__;
@@ -160,9 +160,10 @@
         el(Pill, { label: "Trips", value: String(d.total_trips || 0), tone: d.total_trips ? "warn" : "good", sub: "last " + (d.days || 7) + " days" }),
         el(Pill, { label: "Repeat stops", value: String(by.repeat || 0), sub: "identical calls in a row" }),
         el(Pill, { label: "Budget stops", value: String(by.budget || 0), sub: "per-turn budget used up" }),
-        el(Pill, { label: "Bots tripped", value: String(tripped), sub: "of " + profiles.length + " profiles" })),
+        el(Pill, { label: "Bots tripped", value: String(tripped), sub: d.scope === "all-profiles" ? "of " + profiles.length + " profiles" : "this profile only" })),
       el("div", { className: "tcl-grid" },
-        el(Card, { title: "Limits and trips per profile", hint: "* = overridden in that profile's config" },
+        el(Card, { title: d.scope === "all-profiles" ? "Limits and trips per profile" : "Limits and trips: this profile",
+                   hint: d.scope === "all-profiles" ? "* = overridden in that profile's config" : "* = overridden in this profile's config; all-profiles view is opt-in" },
           el(LimitsTable, { rows: profiles })),
         el(Card, { title: "Recent trips", hint: "tool names and reasons only, never arguments" },
           el(TripsTable, { rows: d.recent || [] }))),

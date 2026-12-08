@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1 — review fixes (catalog PR feedback)
+
+- **Settings now take effect on a stock Hermes.** The hooks read `plugins.entries.loop-brake.settings`
+  through `ctx.get_config(...)` (Hermes' own settings API) instead of parsing `config.yaml` with
+  PyYAML, which the plugin never declared and Hermes does not ship, so configured limits were silently
+  ignored. The dashboard process, which has no plugin context, and a context-less fallback read the
+  file with Hermes' `hermes_yaml`. No new dependency; `python_dependencies` stays empty.
+- **Trip log is per profile.** Trips are written to the running profile's own home,
+  `<profile home>/logs/loop-brake/` (`get_hermes_home()`), no longer to the shared default root.
+- **Dashboard shows only the profile it serves by default.** It no longer reads other profiles'
+  `config.yaml` or logs unless the new `dashboard_all_profiles` setting is turned on (opt-in, default
+  `false`). Rows for profiles whose trips live elsewhere are gone with the shared log.
+- Tests: configured limits load through `ctx.get_config` with PyYAML blocked (unit and real Hermes
+  loader), logs land in the profile home, and the all-profiles view is off by default and opt-in.
+
 ## 0.2.0 — public release candidate
 
 - **Renamed to Loop Brake** (`loop-brake`). The plugin id, package (`hermes_loop_brake`),
@@ -12,8 +27,7 @@
   it refuses every further tool call with a "write your report" message instead.
 - **Dashboard tab.** Limits per profile, recent trips (tool, reason, time) and a trip count per bot.
   Read-only.
-- **Trip log moved under the Hermes root** (`<root>/logs/loop-brake/`), shared by all
-  profiles of one install, with 30-day retention (`log_retention_days`). Records now carry a
+- **Trip log moved under the Hermes root** (`<root>/logs/loop-brake/`; per profile home since 0.2.1), with 30-day retention (`log_retention_days`). Records now carry a
   `kind` (repeat or budget). Only the first 3 refusals per turn are logged. No arguments or
   results are ever stored.
 - New settings: `use_core_halt`, `log_retention_days`.

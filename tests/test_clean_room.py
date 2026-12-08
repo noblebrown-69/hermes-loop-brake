@@ -57,7 +57,7 @@ class CleanRoom(unittest.TestCase):
         self.assertTrue((self.home / "plugins" / "loop-brake" / "plugin.yaml").is_file())
         listed = json.loads(self._list_json())
         row = next(p for p in listed if p["name"] == "loop-brake")
-        self.assertEqual((row["status"], row["version"]), ("enabled", "0.2.0"))
+        self.assertEqual((row["status"], row["version"]), ("enabled", "0.2.1"))
 
     def _list_json(self) -> str:
         out = self.hermes("plugins", "list", "--json").stdout

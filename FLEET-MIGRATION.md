@@ -9,13 +9,13 @@ This fleet has 26 profiles (the default home plus `~/.hermes/profiles/*`).
 
 ## What changes
 
-| | Old (`0.1.0` / early `0.2.0`) | New (`loop-brake` `0.2.0`) |
+| | Old (`0.1.0` / early `0.2.0`) | New (`loop-brake` `0.2.1`) |
 |---|---|---|
 | Plugin id and `plugins.enabled` entry | `tool-call-limits` | `loop-brake` |
 | Settings key | `plugins.entries.tool-call-limits` | `plugins.entries.loop-brake` |
 | Install directory, each home | `<home>/plugins/tool-call-limits/` | `<home>/plugins/loop-brake/` |
 | Dashboard tab / API | `/tool-call-limits`, `/api/plugins/tool-call-limits/` | `/loop-brake`, `/api/plugins/loop-brake/` |
-| Trip log | `<hermes root>/logs/tool-call-limits/` | `<hermes root>/logs/loop-brake/` |
+| Trip log | `<hermes root>/logs/tool-call-limits/` (shared) | `<home>/logs/loop-brake/` (each profile's own home, since 0.2.1) |
 
 Settings themselves (`max_calls_per_turn`, `repeat_limit`, `repeat_exempt`,
 `use_core_halt`, `log_retention_days`) are unchanged. Per-profile overrides
@@ -38,10 +38,11 @@ copy across as-is under the new key.
    - Under `plugins.entries`, rename the mapping key `tool-call-limits` to
      `loop-brake`. Keep the existing `settings` block.
    - Do not change any other plugin entries.
-5. **Logs.** New trips will go to `<hermes root>/logs/loop-brake/`. Leave
+5. **Logs.** New trips go to each profile's own `<home>/logs/loop-brake/`. Leave
    `<hermes root>/logs/tool-call-limits/` in place (it is historical). The
-   dashboard for Loop Brake will only show the new folder, so recent-trip
-   history starts fresh unless those files are copied across on purpose.
+   dashboard for Loop Brake shows only the profile it serves (the all-profiles
+   view is the opt-in setting `dashboard_all_profiles`) and only the new folder,
+   so recent-trip history starts fresh unless those files are copied across on purpose.
 6. **Restart the gateway once**, only after the operator says go. Do not restart the model server. Confirm the gateway comes back healthy,
    that `hermes plugins list` shows `loop-brake` enabled, and that the Loop Brake
    dashboard tab loads.

@@ -1,9 +1,9 @@
 {
   "name": "loop-brake",
   "label": "Loop Brake",
-  "description": "Per-turn tool-call budget and repeat stop. Current limits for every profile, recent trips with tool, reason and time, and a trip count per bot.",
+  "description": "Per-turn tool-call budget and repeat stop. Current limits and recent trips (tool, reason, time) for the profile the dashboard serves; an all-profiles view is opt-in.",
   "icon": "Activity",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "tab": {
     "path": "/loop-brake",
     "position": "after:skills"

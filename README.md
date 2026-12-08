@@ -48,7 +48,8 @@ Start a new session (or restart the gateway) so the hooks load.
 
 ## Configuration
 
-Defaults apply fleet-wide; override per profile in that profile's `config.yaml`:
+Defaults apply to every profile; override per profile in that profile's `config.yaml`. Hermes hands the
+plugin these values through its own settings API (`ctx.get_config`), so nothing else needs installing:
 
 ```yaml
 plugins:
@@ -61,6 +62,7 @@ plugins:
         repeat_exempt: []         # tools allowed to repeat, e.g. [my_poll_tool]
         use_core_halt: true       # false = never append the turn-end marker
         log_retention_days: 30    # 0 = keep logs
+        dashboard_all_profiles: false   # true = the dashboard also shows every other profile (see Dashboard)
 ```
 
 A tiny demo profile, for example: `settings: {max_calls_per_turn: 2}`. Settings are re-read when
@@ -70,17 +72,24 @@ A tiny demo profile, for example: `settings: {max_calls_per_turn: 2}`. Settings 
 
 ![Loop Brake dashboard: limits per profile, trip counts, recent trips.](assets/screenshot-dashboard.png)
 
-Open **Loop Brake** in `hermes dashboard`: effective limits for every profile (default and
-`profiles/*`), a trip and refusal count per bot, recent trips with tool, reason and time, and the
-current stop mode. Read-only.
+Open **Loop Brake** in `hermes dashboard`: the effective limits of the profile the dashboard serves,
+its trip and refusal counts, recent trips with tool, reason and time, and the current stop mode.
+Read-only. By default it shows only that one profile and never opens another profile's files.
+
+An all-profiles view (a row per profile, each profile's `config.yaml` limits and trip log) is
+**opt-in**: set `dashboard_all_profiles: true` in the serving profile's settings. It is off by default.
+The screenshot above shows that opt-in view with sample data.
 
 ## What it stores and reads (disclosure)
 
-- Writes one JSON line per trip to `<hermes root>/logs/loop-brake/YYYY-MM-DD.jsonl`: time,
-  profile name, event, kind, tool name, short turn tag, one-line reason. Never arguments, results or
-  message text. Day files older than `log_retention_days` are deleted from that folder only.
-- The dashboard reads that log and, for each profile, only the plugin's own settings and enabled
-  flag from its `config.yaml`. It reads no credentials.
+- Writes one JSON line per trip to `<profile home>/logs/loop-brake/YYYY-MM-DD.jsonl` (the home of the
+  profile that is running, `get_hermes_home()`): time, profile name, event, kind, tool name, short turn
+  tag, one-line reason. Never arguments, results or message text. Day files older than
+  `log_retention_days` are deleted from that folder only.
+- The hooks read their settings through `ctx.get_config` (Hermes' plugin settings API).
+- The dashboard reads that profile's log and the plugin's own settings and enabled flag from that
+  profile's `config.yaml` (parsed with Hermes' `hermes_yaml`). Only if `dashboard_all_profiles` is turned
+  on does it also read the other profiles' logs and `config.yaml`. It reads no credentials.
 - Imports `agent.tool_guardrails` read-only to detect the stop marker. No network, subprocesses,
   telemetry or self-updater.
 

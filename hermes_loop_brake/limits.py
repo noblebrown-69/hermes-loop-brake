@@ -14,6 +14,7 @@ DEFAULTS: dict[str, Any] = {
     "repeat_exempt": [],
     "use_core_halt": True,
     "log_retention_days": 30,
+    "dashboard_all_profiles": False,
 }
 # The terminal-stop marker some Hermes builds honour: a tool result that carries it makes the core
 # guardrail end the turn. Stock Hermes does not know it, so the plugin only appends it after
@@ -34,6 +35,7 @@ _VOLATILE_SUFFIXES = ("timestamp", "requestid", "pagetoken")
 _ISO_TS = re.compile(r"\d{4}-\d{2}-\d{2}[T ]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})?")
 _WS = re.compile(r"\s+")
 _INT_KEYS = ("max_calls_per_turn", "repeat_limit", "log_retention_days")
+_BOOL_KEYS = ("use_core_halt", "dashboard_all_profiles")
 
 
 def _volatile(key: Any) -> bool:
@@ -86,7 +88,7 @@ def merged(settings: Mapping[str, Any] | None) -> dict[str, Any]:
                 pass
         elif k == "repeat_exempt" and isinstance(v, (list, tuple)):
             out[k] = [str(x) for x in v]
-        elif k == "use_core_halt" and isinstance(v, bool):
+        elif k in _BOOL_KEYS and isinstance(v, bool):
             out[k] = v
     return out
 

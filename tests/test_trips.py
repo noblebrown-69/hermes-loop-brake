@@ -5,7 +5,7 @@ import datetime
 import json
 import unittest
 
-from helpers import PLUGIN, TmpRoot, sub
+from helpers import PLUGIN, TmpRoot, needs_hermes_yaml, sub
 
 
 def ts(day: datetime.date, hms="10:00:00"):
@@ -23,7 +23,10 @@ class Roots(TmpRoot):
         self.assertEqual(self.t.hermes_root(home).resolve(), self.root.resolve())
         self.assertEqual(self.t.profile_name(self.root), "default")
         self.assertEqual(self.t.profile_name(home), "alpha")
-        self.assertEqual(self.t.log_dir(home), self.t.hermes_root(home) / "logs" / PLUGIN)
+        # the trip log is the profile's own, never the shared root's
+        self.assertEqual(self.t.log_dir(home), home / "logs" / PLUGIN)
+        self.assertEqual(self.t.log_dir(self.root), self.root / "logs" / PLUGIN)
+        self.assertNotEqual(self.t.log_dir(home), self.t.hermes_root(home) / "logs" / PLUGIN)
 
 
 class Writing(TmpRoot):
@@ -31,10 +34,11 @@ class Writing(TmpRoot):
         super().setUp()
         self.t = sub("trips")
 
-    def test_record_lands_under_the_root_not_the_real_home(self):
+    def test_record_lands_under_the_running_profile_home(self):
         home = self.profile("alpha")
         self.t.record(home, "stop", "web_search", "turn-1", "web_search was called 5 times in a row.", "repeat")
-        files = list((self.root / "logs" / PLUGIN).glob("*.jsonl"))
+        self.assertFalse((self.root / "logs").exists(), "the default root must stay untouched")
+        files = list((home / "logs" / PLUGIN).glob("*.jsonl"))
         self.assertEqual(len(files), 1)
         rec = json.loads(files[0].read_text())
         self.assertEqual((rec["profile"], rec["event"], rec["tool"], rec["kind"]),
@@ -120,11 +124,42 @@ class Reading(TmpRoot):
         self.assertEqual(self.t.summarize(self.root), {"days": 7, "total_trips": 0, "per_profile": [], "recent": []})
 
 
+class TwoProfiles(TmpRoot):
+    """Logs are per profile: reading one home never returns another profile's trips."""
+
+    def setUp(self):
+        super().setUp()
+        self.t = sub("trips")
+        self.alpha = self.profile("alpha")
+        self.t.record(self.root, "stop", "terminal", "t1", "the per-turn tool budget (400 calls) is used up.", "budget")
+        self.t.record(self.alpha, "stop", "web_search", "t2", "web_search was called 5 times in a row.", "repeat")
+
+    def test_one_home_returns_only_its_own_trips(self):
+        s = self.t.summarize(self.root)
+        self.assertEqual([r["profile"] for r in s["per_profile"]], ["default"])
+        self.assertEqual([r["tool"] for r in s["recent"]], ["terminal"])
+        s = self.t.summarize(self.alpha)
+        self.assertEqual([r["profile"] for r in s["per_profile"]], ["alpha"])
+        self.assertEqual([e["tool"] for e in self.t.read_events(self.alpha)], ["web_search"])
+
+    def test_several_homes_merge_only_when_asked(self):
+        s = self.t.summarize([self.root, self.alpha])
+        self.assertEqual(sorted(r["profile"] for r in s["per_profile"]), ["alpha", "default"])
+        self.assertEqual(s["total_trips"], 2)
+
+    @needs_hermes_yaml
+    def test_limits_for_reads_one_profile_only(self):
+        (self.alpha / "config.yaml").write_text("plugins:\n  entries:\n    loop-brake:\n      settings: {max_calls_per_turn: 2}\n")
+        row = self.t.limits_for(self.alpha)
+        self.assertEqual((row["profile"], row["max_calls_per_turn"]), ("alpha", 2))
+
+
 class Limits(TmpRoot):
     def setUp(self):
         super().setUp()
         self.t = sub("trips")
 
+    @needs_hermes_yaml
     def test_limits_per_profile_with_overrides(self):
         (self.root / "config.yaml").write_text("plugins:\n  enabled: [loop-brake]\n")
         self.profile("alpha", "plugins:\n  enabled: [loop-brake]\n  entries:\n    loop-brake:\n      settings: {max_calls_per_turn: 2}\n")
@@ -139,6 +174,7 @@ class Limits(TmpRoot):
         self.assertEqual(rows["broken"]["max_calls_per_turn"], 400)
         self.assertIsNone(rows["broken"]["enabled"])
 
+    @needs_hermes_yaml
     def test_zero_means_off(self):
         self.profile("w", "plugins:\n  entries:\n    loop-brake:\n      settings: {max_calls_per_turn: 0, repeat_limit: 0}\n")
         row = next(r for r in self.t.limits_per_profile(self.root) if r["profile"] == "w")

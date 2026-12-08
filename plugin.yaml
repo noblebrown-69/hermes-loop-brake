@@ -1,5 +1,5 @@
 name: loop-brake
-version: 0.2.0
+version: 0.2.1
 description: >-
   Loop Brake — a stuck bot stops, then reports. Two limits in one runner-wide hook: a
   per-turn budget on tool calls of every kind (default 400) and a repeat stop after 5 identical
@@ -8,8 +8,8 @@ description: >-
   tells the bot to write a short report, and every later call in that turn is refused with the
   same instruction. Where the running Hermes ends a turn on a terminal-stop marker the plugin
   uses it (detected at runtime); on stock Hermes it refuses calls instead. Limits are set per
-  profile; the dashboard tab shows them with recent trips and a trip count per bot. No model
-  calls, no network, pure stdlib.
+  profile; the dashboard tab shows the profile it serves with its recent trips (an all-profiles view
+  is opt-in). No model calls, no network, pure stdlib.
 author: "@noblebrown-69"
 manifest_version: 2
 api_version: 1
@@ -54,3 +54,8 @@ config_schema:
     type: int
     default: 30
     label: "Trip log retention (days, 0 = keep)"
+  dashboard_all_profiles:
+    type: bool
+    default: false
+    label: "Dashboard: show every profile (opt-in)"
+    description: "Off: the dashboard shows only the profile it serves. On: it also reads the other profiles' config.yaml and trip logs."

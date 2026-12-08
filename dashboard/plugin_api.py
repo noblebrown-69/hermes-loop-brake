@@ -1,8 +1,10 @@
 """Loop Brake dashboard backend, mounted at /api/plugins/loop-brake/.
 
 The hooks fire in the gateway / agent process, not in this web process, so the page reads what
-they persist: the trip log under ``<hermes root>/logs/loop-brake/`` and each profile's
-``config.yaml`` (only the plugin's own settings and enabled flag). Everything here is read-only.
+they persist: the trip log under ``<profile home>/logs/loop-brake/`` and that profile's
+``config.yaml`` (only the plugin's own settings and enabled flag). By default it shows only the
+profile this dashboard serves; the ``dashboard_all_profiles`` setting (off by default) opts in to
+reading every profile's log and ``config.yaml``. Everything here is read-only.
 FastAPI ships with the dashboard process; the plugin does not declare it as a dependency. The
 dashboard host gates every request behind dashboard auth.
 """
@@ -66,23 +68,25 @@ _MODE_TEXT = {
 
 
 def overview(days: int = 7) -> Dict[str, Any]:
-    from_home = _lib._home()
-    root = trips.hermes_root(from_home)
+    home = _lib._home()  # the profile this dashboard serves
     cap = capability.probe()
-    summary = trips.summarize(root, days=days)
+    own_settings, _ = trips.read_settings(home)
+    all_profiles = limits.merged(own_settings)["dashboard_all_profiles"] is True
+    if all_profiles:  # opt-in: also reads the other profiles' config.yaml and trip logs
+        root = trips.hermes_root(home)
+        homes = [h for h in trips.profile_homes(root) if h == root or (h / "config.yaml").is_file()]
+        summary = trips.summarize(homes, days=days)
+        profiles = trips.limits_per_profile(root)
+    else:
+        summary = trips.summarize(home, days=days)
+        profiles = [trips.limits_for(home)]
     counts = {r["profile"]: r for r in summary["per_profile"]}
-    profiles = trips.limits_per_profile(root)
     for p in profiles:
         c = counts.get(p["profile"], {})
         p["trips"], p["refused"], p["last_trip"] = c.get("trips", 0), c.get("refused", 0), c.get("last")
-    known = {p["profile"] for p in profiles}
-    for r in summary["per_profile"]:  # trips from profiles that no longer exist stay visible
-        if r["profile"] not in known:
-            profiles.append({"profile": r["profile"], "enabled": None, "max_calls_per_turn": None,
-                             "repeat_limit": None, "repeat_exempt": [], "use_core_halt": None, "override": [],
-                             "trips": r["trips"], "refused": r["refused"], "last_trip": r["last"]})
     return {
         "ok": True, "plugin": PLUGIN_ID, "version": __version__, "days": days,
+        "scope": "all-profiles" if all_profiles else "this-profile",
         "defaults": {k: limits.DEFAULTS[k] for k in ("max_calls_per_turn", "repeat_limit")},
         "mode": {"name": cap["mode"], "reason": cap["reason"], "text": _MODE_TEXT.get(cap["mode"], "")},
         "profiles": profiles,

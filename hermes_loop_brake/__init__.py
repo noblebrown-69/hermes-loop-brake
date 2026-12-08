@@ -8,13 +8,16 @@ from typing import Any
 from . import capability, trips
 from .limits import DEFAULTS, Limiter, merged
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 PLUGIN_ID = trips.PLUGIN_ID
 _LIMITER = Limiter()
-_CFG: dict[str, Any] = {"mtime": None, "path": None, "settings": dict(DEFAULTS)}
+_CTX: Any = None  # the PluginContext Hermes hands to register(); settings are read through it
+_CFG: dict[str, tuple[Any, dict[str, Any]]] = {}  # config path -> (config.yaml mtime, effective settings)
+_UNSET = object()
 
 
 def _home() -> Path:
+    """The running profile's home (``hermes_constants.get_hermes_home()``)."""
     try:
         from hermes_constants import get_hermes_home
         return Path(get_hermes_home())
@@ -22,17 +25,35 @@ def _home() -> Path:
         return Path(os.environ.get("HERMES_HOME") or Path.home() / ".hermes")
 
 
+def _read_via_ctx(ctx: Any) -> dict[str, Any] | None:
+    """Plugin settings through ``ctx.get_config(key, default)`` (``plugins.entries.loop-brake.settings.<key>``
+    of the active profile). None when the context cannot answer, so the caller falls back to the file."""
+    out: dict[str, Any] = {}
+    try:
+        for key in DEFAULTS:
+            value = ctx.get_config(key, _UNSET)
+            if value is not _UNSET:
+                out[key] = value
+    except Exception:
+        return None
+    return out
+
+
 def settings() -> dict[str, Any]:
     """Defaults merged with plugins.entries.loop-brake.settings (re-read when config.yaml changes)."""
     path = _home() / "config.yaml"
     try:
-        mtime = path.stat().st_mtime
+        stamp: Any = path.stat().st_mtime
     except OSError:
-        return merged({})
-    if _CFG["path"] != path or _CFG["mtime"] != mtime:
-        entry, _ = trips.read_settings(path.parent)
-        _CFG.update(path=path, mtime=mtime, settings=merged(entry))
-    return _CFG["settings"]
+        stamp = None
+    hit = _CFG.get(str(path))
+    if hit is None or hit[0] != stamp:
+        entry = _read_via_ctx(_CTX) if _CTX is not None else None
+        if entry is None:
+            entry, _ = trips.read_settings(path.parent)
+        hit = (stamp, merged(entry))
+        _CFG[str(path)] = hit
+    return hit[1]
 
 
 def _turn_key(kw: dict[str, Any]) -> str:
@@ -73,5 +94,8 @@ def on_transform_tool_result(tool_name: str = "", args: Any = None, result: Any 
 
 
 def register(ctx) -> None:
+    global _CTX
+    _CTX = ctx
+    _CFG.clear()
     ctx.register_hook("pre_tool_call", on_pre_tool_call)
     ctx.register_hook("transform_tool_result", on_transform_tool_result)
