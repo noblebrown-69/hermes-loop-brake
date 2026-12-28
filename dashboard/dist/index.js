@@ -1,4 +1,4 @@
-/* Loop Brake dashboard — plain IIFE, React from the dashboard SDK. v0.2.1
+/* Loop Brake dashboard — plain IIFE, React from the dashboard SDK. v0.2.2
    Read-only: limits and recent trips for the profile it serves (all profiles on opt-in). No remote assets. */
 (function () {
   "use strict";

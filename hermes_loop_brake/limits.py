@@ -51,15 +51,114 @@ def _epoch(v: Any) -> bool:
     return 1.5e9 <= f <= 2.2e9 or 1.5e12 <= f <= 2.2e12
 
 
+
+# Counter labels that do not change what a call does: "Batch 1", "batch_2", "attempt 3".
+_COUNTER_LABEL = re.compile(
+    r"(?i)\b(batch|attempt|attempts|iteration|iterations|iter|round|rounds|retry|retries)"
+    r"(?:\s*[#:_-]\s*|\s+)\d+\b"
+)
+_COUNTER_JOINED = re.compile(
+    r"(?i)\b(batch|attempt|iteration|iter|round|retry)[_-]\d+\b"
+)
+# Generated counter variables such as r1 / r13, and underscore counters such as result_2.
+# Only outside quoted strings, so file paths and search queries keep their numbers.
+_SHORT_SUFFIX = re.compile(r"(?<![/\\.~-])\b([A-Za-z_]{1,2})\d+\b(?!\\)(?!\\.[A-Za-z0-9]+(?!\\s*\\()))")
+_UNDERSCORE_SUFFIX = re.compile(r"(?<![/\\.~-])\b([A-Za-z_][A-Za-z0-9_]*_)\d+\b(?!\\)(?!\\.[A-Za-z0-9]+(?!\\s*\\()))")
+_WORD_SUFFIX = re.compile(
+    r"(?i)(?<![/\\.~-])\b(batch|attempt|result|results|item|items|tmp|temp|counter|idx)\d+\b(?!\\)(?!\\.[A-Za-z0-9]+(?!\\s*\\()))"
+)
+# Comment-style counters ("#1" vs "#2"), outside quoted strings only.
+_HASH_COUNTER = re.compile(r"(?m)^[ \t]*#\d+\b")
+# Short names that end in a digit but are not counters.
+_KEEP_SUFFIX = frozenset({"md4", "md5", "sha1", "utf8", "mp3", "mp4"})
+
+
+def _blank_labels(s: str) -> str:
+    s = _COUNTER_JOINED.sub(lambda m: m.group(1) + "_<n>", s)
+    return _COUNTER_LABEL.sub(lambda m: m.group(1) + " <n>", s)
+
+
+def _blank_unquoted_counters(s: str) -> str:
+    def short(m: re.Match[str]) -> str:
+        return m.group(0) if m.group(0).lower() in _KEEP_SUFFIX else m.group(1) + "<n>"
+
+    s = _UNDERSCORE_SUFFIX.sub(lambda m: m.group(1) + "<n>", s)
+    s = _WORD_SUFFIX.sub(lambda m: m.group(1) + "<n>", s)
+    s = _SHORT_SUFFIX.sub(short, s)
+    return _HASH_COUNTER.sub("#<n>", s)
+
+
+def _split_quoted(s: str) -> list[tuple[bool, str]]:
+    """Split source-like text into (quoted, chunk) pieces. Quotes stay with the quoted chunk."""
+    parts: list[tuple[bool, str]] = []
+    buf: list[str] = []
+    i, n = 0, len(s)
+    quote: str | None = None
+    while i < n:
+        ch = s[i]
+        if quote is None:
+            if ch == "'" or ch == '"':
+                if buf:
+                    parts.append((False, "".join(buf)))
+                    buf = []
+                if s.startswith(ch * 3, i):
+                    quote = ch * 3
+                    buf.append(s[i:i + 3])
+                    i += 3
+                else:
+                    quote = ch
+                    buf.append(ch)
+                    i += 1
+                continue
+            buf.append(ch)
+            i += 1
+            continue
+        if ch == "\\" and i + 1 < n:
+            buf.append(ch)
+            buf.append(s[i + 1])
+            i += 2
+            continue
+        if s.startswith(quote, i):
+            buf.append(quote)
+            i += len(quote)
+            parts.append((True, "".join(buf)))
+            buf = []
+            quote = None
+            continue
+        buf.append(ch)
+        i += 1
+    if buf:
+        parts.append((quote is not None, "".join(buf)))
+    return parts
+
+
+def _normalize_counters(s: str) -> str:
+    """Treat batch numbers and trivial counter suffixes as the same call.
+
+    Labeled counters are blanked everywhere, including inside strings ("Batch 1").
+    Variable suffixes (r1, batch_2) and comment counters (#1) are blanked only
+    outside quotes, so different queries, paths, and read offsets stay distinct.
+    Bare numbers (offsets, limits, years) are never blanked.
+    """
+    out: list[str] = []
+    for quoted, chunk in _split_quoted(s):
+        chunk = _blank_labels(chunk)
+        if not quoted:
+            chunk = _blank_unquoted_counters(chunk)
+        out.append(chunk)
+    return "".join(out)
+
+
 def normalize(value: Any) -> Any:
     """Sorted-key friendly copy: strings trimmed + whitespace collapsed, timestamps blanked,
-    request ids / page tokens / timestamp keys dropped."""
+    request ids / page tokens / timestamp keys dropped, batch/counter suffixes blanked."""
     if isinstance(value, Mapping):
         return {str(k): normalize(v) for k, v in value.items() if not _volatile(k)}
     if isinstance(value, (list, tuple)):
         return [normalize(v) for v in value]
     if isinstance(value, str):
-        s = _WS.sub(" ", value).strip()
+        s = _normalize_counters(value)
+        s = _WS.sub(" ", s).strip()
         return "<ts>" if _epoch(s) and s.replace(".", "").isdigit() else _ISO_TS.sub("<ts>", s)
     if isinstance(value, (int, float)) and not isinstance(value, bool) and _epoch(value):
         return "<ts>"

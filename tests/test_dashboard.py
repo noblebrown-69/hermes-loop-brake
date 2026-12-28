@@ -66,7 +66,7 @@ class Routes(TmpRoot):
     def test_overview_shows_only_the_profile_it_serves(self):
         o = self.overview()
         self.assertTrue(o["ok"])
-        self.assertEqual((o["plugin"], o["version"]), (PLUGIN, "0.2.1"))
+        self.assertEqual((o["plugin"], o["version"]), (PLUGIN, "0.2.2"))
         self.assertEqual(o["scope"], "this-profile")
         self.assertEqual(o["defaults"], {"max_calls_per_turn": 400, "repeat_limit": 5})
         self.assertEqual([p["profile"] for p in o["profiles"]], ["default"])
@@ -140,7 +140,7 @@ class Routes(TmpRoot):
         self.assertEqual(self.client.get(f"/api/plugins/{PLUGIN}/overview?days=0").json()["days"], 1)
 
     def test_health_and_banner(self):
-        self.assertEqual(self.client.get(f"/api/plugins/{PLUGIN}/health").json()["version"], "0.2.1")
+        self.assertEqual(self.client.get(f"/api/plugins/{PLUGIN}/health").json()["version"], "0.2.2")
         banner = ROOT / "assets" / "banner.png"
         r = self.client.get(f"/api/plugins/{PLUGIN}/banner")
         self.assertEqual(r.status_code, 200 if banner.is_file() else 404)

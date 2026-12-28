@@ -1,5 +1,5 @@
 name: loop-brake
-version: 0.2.1
+version: 0.2.2
 description: >-
   Loop Brake — a stuck bot stops, then reports. Two limits in one runner-wide hook: a
   per-turn budget on tool calls of every kind (default 400) and a repeat stop after 5 identical

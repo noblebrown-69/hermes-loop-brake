@@ -8,7 +8,7 @@ from typing import Any
 from . import capability, trips
 from .limits import DEFAULTS, Limiter, merged
 
-__version__ = "0.2.1"
+__version__ = "0.2.2"
 PLUGIN_ID = trips.PLUGIN_ID
 _LIMITER = Limiter()
 _CTX: Any = None  # the PluginContext Hermes hands to register(); settings are read through it

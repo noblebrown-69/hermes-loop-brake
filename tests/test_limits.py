@@ -163,5 +163,149 @@ class NoMarkerMode(unittest.TestCase):
         self.assertIsNone(lim.kind("never-seen"))
 
 
+
+def _code(src: str) -> dict:
+    return {"code": src}
+
+
+def _batch_loop(n: int, start_batch: int, start_var: int, comment: str) -> list[dict]:
+    """n execute_code bodies that do the same three searches, differing only by counters."""
+    out = []
+    for i in range(n):
+        b = start_batch + i
+        v = start_var + 3 * i
+        out.append(_code(
+            "from hermes_tools import web_search, web_extract\n\n"
+            f"# Batch {b}: {comment}\n"
+            f'r{v} = web_search("Chicago budget deficit 2026 $880M credit downgrade")\n'
+            f'print("=== CHICAGO BUDGET ===")\n'
+            f'for item in r{v}.get("data",{{}}).get("web",[])[:3]:\n'
+            f'    print(item.get("title", "?"))\n\n'
+            f'r{v + 1} = web_search("Cuba blackout 2025 2026 grid collapse")\n'
+            f'print("=== CUBA BLACKOUTS ===")\n'
+            f'for item in r{v + 1}.get("data",{{}}).get("web",[])[:3]:\n'
+            f'    print(item.get("title", "?"))\n\n'
+            f'r{v + 2} = web_search("Cuba cigar rule US tourists buy airport")\n'
+            f'print("=== CUBAN CIGAR RULE ===")\n'
+            f'for item in r{v + 2}.get("data",{{}}).get("web",[])[:3]:\n'
+            f'    print(item.get("title", "?"))\n'
+        ))
+    return out
+
+
+class CounterNormalization(unittest.TestCase):
+    """Batch labels and generated counter variables must not hide a repeat loop."""
+
+    def _replay(self, bodies, turn="loop", cfg=None):
+        cfg = cfg or L.merged({"max_calls_per_turn": 48, "repeat_limit": 5})
+        lim = L.Limiter()
+        res = run(lim, [("execute_code", body, False) for body in bodies], cfg=cfg, turn=turn)
+        return lim, res
+
+    def test_batch_n_and_rn_loop_stops_at_repeat_limit(self):
+        bodies = _batch_loop(12, start_batch=5, start_var=13,
+                             comment="Get the specific numbers from key receipts")
+        raw = {body["code"] for body in bodies}
+        self.assertEqual(len(raw), len(bodies), "fixture bodies must not be byte-identical")
+        sigs = {L.signature("execute_code", body) for body in bodies}
+        self.assertEqual(len(sigs), 1)
+        lim, res = self._replay(bodies, turn="batch-a")
+        ran = [r for r in res if r[0]]
+        self.assertEqual(len(ran), 5)
+        self.assertEqual(lim.kind("batch-a"), "repeat")
+        self.assertTrue(all(not r[0] for r in res[5:]))
+
+    def test_second_batch_loop_shape_stops_at_repeat_limit(self):
+        bodies = _batch_loop(8, start_batch=1, start_var=1,
+                             comment="Verify the three fresh angles with full URLs")
+        sigs = {L.signature("execute_code", body) for body in bodies}
+        self.assertEqual(len(sigs), 1)
+        lim, res = self._replay(bodies, turn="batch-b")
+        self.assertEqual(sum(1 for r in res if r[0]), 5)
+        self.assertEqual(lim.kind("batch-b"), "repeat")
+
+    def test_joined_batch_counters_match(self):
+        a = _code('batch_1 = web_search("Chicago budget deficit 2026")\nprint(batch_1)\n')
+        b = _code('batch_2 = web_search("Chicago budget deficit 2026")\nprint(batch_2)\n')
+        self.assertEqual(L.signature("execute_code", a), L.signature("execute_code", b))
+
+    def test_hash_comment_counters_match(self):
+        base = 'r1 = web_search("Chicago budget deficit 2026")\nprint(r1)\n'
+        a = _code("#1\n" + base)
+        b = _code("#2\n" + base.replace("r1", "r4"))
+        self.assertEqual(L.signature("execute_code", a), L.signature("execute_code", b))
+
+    def test_attempt_and_underscore_counters_match(self):
+        a = _code('attempt 1\nresult_1 = web_search("same query")\n')
+        b = _code('attempt 2\nresult_2 = web_search("same query")\n')
+        self.assertEqual(L.signature("execute_code", a), L.signature("execute_code", b))
+
+    def test_distinct_calls_stay_distinct(self):
+        pairs = [
+            ("different web_search queries",
+             ("web_search", {"query": "Chicago budget deficit 2026 $880M"}),
+             ("web_search", {"query": "Cuba blackout 2025 2026 grid collapse"})),
+            ("different execute_code queries",
+             ("execute_code", _code('r1 = web_search("Chicago budget deficit 2026")\n')),
+             ("execute_code", _code('r2 = web_search("Cuba blackout 2025 2026")\n'))),
+            ("read_file offsets",
+             ("read_file", {"path": "/tmp/notes.md", "offset": 1, "limit": 200}),
+             ("read_file", {"path": "/tmp/notes.md", "offset": 200, "limit": 200})),
+            ("report1.md vs report2.md",
+             ("read_file", {"path": "/tmp/report1.md", "offset": 1}),
+             ("read_file", {"path": "/tmp/report2.md", "offset": 1})),
+            ("/f1 vs /f2",
+             ("read_file", {"path": "/f1"}),
+             ("read_file", {"path": "/f2"})),
+            ("execute_code opening different files",
+             ("execute_code", _code('print(open("/tmp/report1.md").read())\n')),
+             ("execute_code", _code('print(open("/tmp/report2.md").read())\n'))),
+            ("queries that differ by a year",
+             ("web_search", {"query": "chicago budget 2025"}),
+             ("web_search", {"query": "chicago budget 2026"})),
+            ("quoted issue numbers",
+             ("web_search", {"query": "issue #1 filing"}),
+             ("web_search", {"query": "issue #2 filing"})),
+        ]
+        for name, left, right in pairs:
+            with self.subTest(name):
+                self.assertNotEqual(L.signature(*left), L.signature(*right))
+
+    def test_paging_offsets_are_not_a_repeat_stop(self):
+        pages = [("read_file", {"path": "/tmp/notes.md", "offset": off, "limit": 100}, False)
+                 for off in (1, 101, 201, 301, 401, 501, 601, 701)]
+        lim = L.Limiter()
+        res = run(lim, pages, turn="pages")
+        self.assertTrue(all(r[0] for r in res))
+        self.assertIsNone(lim.kind("pages"))
+
+    def test_distinct_searches_are_not_a_repeat_stop(self):
+        searches = [("web_search", {"query": q}, False) for q in (
+            "Chicago budget deficit 2026",
+            "Cuba blackout 2025 2026",
+            "Cuba cigar rule US tourists",
+            "credit downgrade budget",
+            "blackout frequency hours",
+            "cigar rule airport",
+        )]
+        lim = L.Limiter()
+        res = run(lim, searches, turn="search")
+        self.assertTrue(all(r[0] for r in res))
+        self.assertIsNone(lim.kind("search"))
+
+    def test_distinct_execute_code_bodies_are_not_a_repeat_stop(self):
+        codes = [
+            ("execute_code", _code('r1 = web_search("Chicago budget deficit 2026")\n'), False),
+            ("execute_code", _code('r2 = web_search("Cuba blackout 2025 2026")\n'), False),
+            ("execute_code", _code('r3 = web_search("Cuba cigar rule US tourists")\n'), False),
+            ("execute_code", _code('print(open("/tmp/a.md").read())\n'), False),
+            ("execute_code", _code('print(open("/tmp/b.md").read())\n'), False),
+            ("execute_code", _code('r4 = web_extract(["https://example.com/one"])\n'), False),
+        ]
+        lim = L.Limiter()
+        res = run(lim, codes, turn="codes")
+        self.assertTrue(all(r[0] for r in res))
+        self.assertIsNone(lim.kind("codes"))
+
 if __name__ == "__main__":
     unittest.main()

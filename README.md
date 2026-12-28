@@ -13,7 +13,7 @@ limits in one runner-wide hook plugin:
 
 1. **Repeat stop.** The 5th identical call in a row ends the turn. "Identical" means the same tool
    name and the same arguments after normalizing: keys sorted, strings trimmed and whitespace
-   collapsed, timestamps blanked, and request-ID / page-token / cursor keys dropped. The 4th call
+   collapsed, timestamps blanked, request-ID / page-token / cursor keys dropped, and batch or counter suffixes ignored (`Batch 1` vs `Batch 2`, `r1` vs `r13`, `#1` vs `#2`). Numbers inside queries, file paths, and read offsets stay distinct. The 4th call
    gets a "change approach" warning. A different *successful* call resets the streak. Pollers
    (`process_manage`, `*_poll`, `*_get_result`) are exempt, plus any tool in `repeat_exempt`.
 2. **Per-turn budget.** Every tool call counts, whatever the tool. The Nth call (default 400) runs

@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.2.2 — batch and counter repeats
+
+- **Repeat stop catches loops that only change a counter.** A stuck turn that re-runs the same
+  `execute_code` while bumping a batch label (`Batch 1`, `batch_2`, `attempt 3`), a generated
+  variable (`r1`, `r13`, `result_2`), or a comment counter (`#1`, `#2`) is now treated as the same
+  call, so the repeat stop trips at the configured repeat limit instead of running on until the
+  per-turn budget.
+- Labeled counters are ignored inside strings as well. Variable suffixes and comment counters are
+  ignored only outside quoted strings, so different search queries, `read_file` offsets, and paths
+  such as `report1.md` / `report2.md` or `/f1` / `/f2` stay distinct. Bare numbers are never blanked.
+- Tests cover those counter loops and the cases that must stay distinct.
+
 ## 0.2.1 — review fixes (catalog PR feedback)
 
 - **Settings now take effect on a stock Hermes.** The hooks read `plugins.entries.loop-brake.settings`
